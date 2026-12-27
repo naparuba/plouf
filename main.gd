@@ -131,6 +131,7 @@ var save_data := {
 
 func _ready():
 	print("Chargement du jeu de Monsieur Plouf...")
+	_apply_portrait_layout(_wanted_rotation())
 	intro.visible = false
 	
 	_load_game_data()  # we need the game data to know if we are skiping tuto
@@ -181,6 +182,34 @@ func _ready():
 	if not DEBUG_FORCE_TUTO and (DEBUG_SKIP_TUTO or is_experimented_user):
 		$help_1.visible = false
 		card_deck.enable_interaction()
+	card_deck.tutorial_locked = $help_1.visible
+
+
+# The Steam Deck screen is landscape: the game is turned by 90 degrees and the Deck is held upright.
+# PLOUF_ROTATE=0, 90 or 270 overrides it (270: held the other way round)
+func _wanted_rotation() -> int:
+	var forced = OS.get_environment("PLOUF_ROTATE")
+	if forced != "":
+		return int(forced)
+	if OS.get_environment("SteamDeck") == "1" or OS.get_distribution_name() == "SteamOS":
+		return 90
+	return 0
+
+
+func _apply_portrait_layout(degrees: int) -> void:
+	if degrees != 90 and degrees != 270:
+		return
+	var game_size = Vector2i(
+		ProjectSettings.get_setting("display/window/size/viewport_width"),
+		ProjectSettings.get_setting("display/window/size/viewport_height"))
+	var window = get_window()
+	window.content_scale_size = Vector2i(game_size.y, game_size.x)
+	window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS  # text drawn at screen resolution
+	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+	# Main is a CanvasLayer: turning it turns the whole game, touch positions included
+	rotation = deg_to_rad(degrees)
+	offset = Vector2(game_size.y, 0) if degrees == 90 else Vector2(0, game_size.x)
+	$CardDeck.set_stick_rotation(degrees)
 
 
 func _input(event):
@@ -191,10 +220,27 @@ func _input(event):
 		
 	elif event is InputEventJoypadButton:
 		if event.pressed and (event.button_index == JOY_BUTTON_A or event.button_index == JOY_BUTTON_X):
-			print('MAIN:: BUTTON A IS PRESSED')
+			_accept_with_gamepad()
+
+
+# Tutorials and message cards are touch/mouse buttons: let the gamepad press them too
+func _accept_with_gamepad() -> void:
+	if $help_1.visible:
+		_on_help_1_pressed()
+	elif $help_2.visible:
+		_on_help_2_pressed()
+	elif $help_3.visible:
+		_on_help_3_pressed()
+	elif card_deck.is_message_displayed():
+		card_deck._on_global_messages_pressed()
+	else:
+		return
+	get_viewport().set_input_as_handled()
 
 
 func _save_game_data():
+	if not DEBUG_SAVE_OVERRIDE.is_empty():
+		return  # tests must never overwrite the real save
 	var file = FileAccess.open(SAVE_FILE_PATH, FileAccess.WRITE)
 	if file:
 		var json = JSON.stringify(save_data)
@@ -980,6 +1026,7 @@ func _on_help_2_pressed() -> void:
 func _on_help_3_pressed() -> void:
 	$help_3.visible = false
 	print('Help 3 was skip')
+	card_deck.tutorial_locked = false
 	# We can now enable the carddesk to move, so the user don't miss-click
 	card_deck.enable_interaction()
 

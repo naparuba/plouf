@@ -38,7 +38,7 @@ func _process(delta):
 			_end_intro()
 
 func _input(event):
-	if event is InputEventMouseButton or event is InputEventKey:
+	if event is InputEventMouseButton or event is InputEventKey or event is InputEventJoypadButton:
 		if event.pressed:
 			_start_skip()
 		else:

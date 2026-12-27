@@ -28,6 +28,13 @@ var current_choice_a_txt = ''
 var current_choice_b_txt = ''
 
 var are_interaction_enabled = false
+# Set by main while the tutorial is on screen: the card must not move behind it
+var tutorial_locked := false
+# Finger currently dragging the card (-1: none). Other fingers are ignored.
+var active_touch_index := -1
+# Stick directions seen by the player, changed when the Deck is held upright
+var stick_left := "ui_left"
+var stick_right := "ui_right"
 
 # Border for cards
 var border_color_huge_impact_color = Color("#8c5bf1")  # dark purple
@@ -68,45 +75,93 @@ func _ready() -> void:
 	$GlobalMessages.visible = false
 	
 
+func set_stick_rotation(degrees: int) -> void:
+	stick_left = "ui_up" if degrees == 90 else "ui_down"
+	stick_right = "ui_down" if degrees == 90 else "ui_up"
+
+
+func _can_interact() -> bool:
+	return are_interaction_enabled and not tutorial_locked
+
+
 func _input(event):
-	if not self.are_interaction_enabled:
+	if not _can_interact():
 		return
-	
-	if event is InputEventMouseButton:
+
+	# Finger (Steam Deck touchscreen, phones)
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			if active_touch_index == -1 and not dragging:
+				active_touch_index = event.index
+				_start_drag(_to_canvas(event.position))
+		elif event.index == active_touch_index:
+			active_touch_index = -1
+			if event.canceled:
+				_cancel_drag()
+			else:
+				_update_drag(_to_canvas(event.position))
+				_end_drag()
+	elif event is InputEventScreenDrag:
+		if event.index == active_touch_index:
+			_update_drag(_to_canvas(event.position))
+	# Real mouse. Mouse events emulated from touch are skipped: the finger is handled above
+	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
-				dragging = true
-				drag_start_pos = get_global_mouse_position()
-			else:
-				dragging = false
-				self._handle_release()
-	elif event is InputEventMouseMotion and dragging:
-		var delta_x = get_global_mouse_position().x - drag_start_pos.x
-		delta_x = clamp(delta_x, -max_drag_distance, max_drag_distance)
-		
-		# We are moving faster than the real move, like in the origina title
-		delta_x *= 2
+				_start_drag(_to_canvas(event.position))
+			elif dragging:
+				_end_drag()
+	elif event is InputEventMouseMotion and dragging and event.device != InputEvent.DEVICE_ID_EMULATION:
+		_update_drag(_to_canvas(event.position))
 
-		current_card.position.x = delta_x
-		current_card.rotation_degrees = (delta_x / max_drag_distance) * max_rotation_degrees
-		
-		_update_choice_overlay(delta_x)
-		
-		_handle_drag_preview(delta_x)
-		
 	# Validate the card if X or A (and the card is swipe enought)
 	elif event is InputEventJoypadButton:
 		if event.pressed and (event.button_index == JOY_BUTTON_A or event.button_index == JOY_BUTTON_X):
 			print('BUTTON A IS PRESSED')
 			_handle_release()
-	
+
+
+func _to_canvas(screen_position: Vector2) -> Vector2:
+	return get_canvas_transform().affine_inverse() * screen_position
+
+
+func _start_drag(pos: Vector2) -> void:
+	dragging = true
+	drag_start_pos = pos
+
+
+func _update_drag(pos: Vector2) -> void:
+	var delta_x = clamp(pos.x - drag_start_pos.x, -max_drag_distance, max_drag_distance)
+
+	# We are moving faster than the real move, like in the origina title
+	delta_x *= 2
+
+	current_card.position.x = delta_x
+	current_card.rotation_degrees = (delta_x / max_drag_distance) * max_rotation_degrees
+
+	_update_choice_overlay(delta_x)
+	_handle_drag_preview(delta_x)
+
+
+func _end_drag() -> void:
+	dragging = false
+	_handle_release()
+
+
+# The system took the touch away (notification, Steam overlay...): no choice is made
+func _cancel_drag() -> void:
+	dragging = false
+	_handle_drag_preview(0.0)
+	choice_overlay.visible = false
+	reset_card()
+
 
 # joystick management
 func _process(delta):  
-	if not are_interaction_enabled:
+	if not _can_interact():
 		return
 
-	var axis_x = Input.get_action_strength("ui_right") - Input.get_action_strength("ui_left")
+	var axis_x = Input.get_action_strength(stick_right) - Input.get_action_strength(stick_left)
 
 	# Stick analogique ou touches directionnelles
 	if abs(axis_x) > 0.1:
@@ -247,6 +302,8 @@ func enable_interaction():
 func disable_interaction():
 	print('CARD_DECK:: disable_interaction ')
 	self.are_interaction_enabled = false
+	dragging = false
+	active_touch_index = -1
 
 
 func _update_overlay_size():
@@ -353,6 +410,7 @@ func _handle_drag_preview(delta_x: float) -> void:
 func _handle_release():
 	print('CARD_DECK:: _handle_release ')
 	var delta_x = current_card.position.x
+	_handle_drag_preview(0.0)  # finger is gone: hide the preview
 	if abs(delta_x) > reject_threshold:
 		var direction = "B" if delta_x > 0 else "A"
 		on_choice(direction)
@@ -370,6 +428,8 @@ func reset_card():
 
 func on_choice(direction: String):
 	print('CARD_DECK:: on_choice '+ direction)
+	# One choice by card: ignore any input during the burn animation
+	disable_interaction()
 		# Calculer la direction à partir de la position de la carte
 	var target_x = current_card.position.x
 	var target_y = 600  # Ajouter un mouvement vers le bas pour donner l'effet de chute
@@ -585,6 +645,10 @@ func display_next_phase_message(message:String):
 func display_win_message(message:String, tex: Texture2D):
 	display_message(message, "win", tex)
 	
+
+func is_message_displayed() -> bool:
+	return $GlobalMessages.visible
+
 
 func _on_global_messages_pressed() -> void:
 	print('DECK:: _on_global_messages_pressed')
